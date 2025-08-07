@@ -7,12 +7,11 @@ from mysql.connector import Error
 from datetime import datetime
 
 # --- Database Configuration ---
-# Update these details with your MySQL credentials
 DB_CONFIG = {
     'host': 'localhost',
     'database': 'student_dashboard',
-    'user': 'root',                 # This is usually 'root' by default
-    'password': 'Jayanth1489'   # <--- REPLACE THIS WITH YOUR ACTUAL PASSWORD
+    'user': 'root',
+    'password': 'Jayanth1489' 
 }
 
 # --- Database Connection ---
@@ -56,24 +55,23 @@ class ResultsHandler(BaseHandler):
 
     def get(self, result_id=None):
         """Handles GET requests to fetch all results or a single result."""
-        cursor = self.db.cursor()
+        cursor = self.db.cursor(dictionary=True) # Use dictionary cursor
         try:
             if result_id:
-                self.set_status(501)
-                self.write({"error": "Fetching a single result is not yet implemented."})
-                return
-
-            query = "SELECT id, student_name, roll_number, subject, marks, result FROM student_results"
-            cursor.execute(query)
-            
-            rows = cursor.fetchall()
-            columns = [desc[0] for desc in cursor.description]
-            
-            results = [dict(zip(columns, row)) for row in rows]
-            
-            self.write(json.dumps(results, default=json_serial))
+                query = "SELECT * FROM student_results WHERE id = %s"
+                cursor.execute(query, (result_id,))
+                result = cursor.fetchone()
+                if result:
+                    self.write(json.dumps(result, default=json_serial))
+                else:
+                    self.set_status(404)
+                    self.write({"error": "Result not found"})
+            else:
+                query = "SELECT * FROM student_results"
+                cursor.execute(query)
+                results = cursor.fetchall()
+                self.write(json.dumps(results, default=json_serial))
             self.set_status(200)
-
         except Error as e:
             self.set_status(500)
             self.write({"error": f"Database error occurred: {e}"})
@@ -81,16 +79,92 @@ class ResultsHandler(BaseHandler):
             cursor.close()
 
     def post(self):
-        self.set_status(501)
-        self.write({"message": "POST not implemented yet."})
+        """Handles POST requests to add a new result."""
+        try:
+            data = json.loads(self.request.body)
+            # Basic validation
+            required_fields = ['student_name', 'roll_number', 'subject', 'marks']
+            if not all(field in data for field in required_fields):
+                self.set_status(400)
+                self.write({"error": "Missing required fields"})
+                return
+
+            result_status = 'Pass' if int(data['marks']) >= 40 else 'Fail'
+            
+            query = """
+                INSERT INTO student_results (student_name, roll_number, subject, marks, result) 
+                VALUES (%s, %s, %s, %s, %s)
+            """
+            values = (data['student_name'], data['roll_number'], data['subject'], data['marks'], result_status)
+            
+            cursor = self.db.cursor()
+            cursor.execute(query, values)
+            self.db.commit() # Commit the transaction
+            
+            new_id = cursor.lastrowid
+            cursor.close()
+            
+            self.set_status(201) # 201 Created
+            self.write({"message": "Result added successfully", "id": new_id})
+
+        except (json.JSONDecodeError, ValueError) as e:
+            self.set_status(400)
+            self.write({"error": "Invalid data format"})
+        except Error as e:
+            self.set_status(500)
+            self.write({"error": f"Database error: {e}"})
 
     def put(self, result_id):
-        self.set_status(501)
-        self.write({"message": "PUT not implemented yet."})
+        """Handles PUT requests to update a result."""
+        try:
+            data = json.loads(self.request.body)
+            result_status = 'Pass' if int(data.get('marks', 0)) >= 40 else 'Fail'
+            
+            query = """
+                UPDATE student_results 
+                SET student_name = %s, roll_number = %s, subject = %s, marks = %s, result = %s
+                WHERE id = %s
+            """
+            values = (data['student_name'], data['roll_number'], data['subject'], data['marks'], result_status, result_id)
+
+            cursor = self.db.cursor()
+            cursor.execute(query, values)
+            self.db.commit()
+            
+            # Check if any row was actually updated
+            if cursor.rowcount == 0:
+                self.set_status(404)
+                self.write({"error": "Result not found or no new data to update"})
+            else:
+                self.set_status(200)
+                self.write({"message": "Result updated successfully", "id": int(result_id)})
+            cursor.close()
+
+        except (json.JSONDecodeError, ValueError):
+            self.set_status(400)
+            self.write({"error": "Invalid data format"})
+        except Error as e:
+            self.set_status(500)
+            self.write({"error": f"Database error: {e}"})
 
     def delete(self, result_id):
-        self.set_status(501)
-        self.write({"message": "DELETE not implemented yet."})
+        """Handles DELETE requests to remove a result."""
+        try:
+            query = "DELETE FROM student_results WHERE id = %s"
+            cursor = self.db.cursor()
+            cursor.execute(query, (result_id,))
+            self.db.commit()
+
+            if cursor.rowcount == 0:
+                self.set_status(404)
+                self.write({"error": "Result not found"})
+            else:
+                self.set_status(200)
+                self.write({"message": "Result deleted successfully", "id": int(result_id)})
+            cursor.close()
+        except Error as e:
+            self.set_status(500)
+            self.write({"error": f"Database error: {e}"})
 
 
 # --- Tornado Application Setup ---
